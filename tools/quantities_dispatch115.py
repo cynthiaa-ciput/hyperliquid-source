@@ -366,6 +366,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xE4, 0xE5, 0xE6, 0xE7):
+        return finish("portio", w=1 if byte in (0xE4, 0xE6) else width,
+                      cc=byte, target=immediate(1) & 0xFF)
+    if byte in (0xEC, 0xED, 0xEE, 0xEF, 0x6C, 0x6D, 0x6E, 0x6F):
+        return finish("portio", w=1 if byte in (0xEC, 0xEE, 0x6C, 0x6E) else width,
+                      cc=byte)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1063,6 +1069,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "portio":
+            raise Halt("unmodelled port I/O at %#x" % row.va)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
