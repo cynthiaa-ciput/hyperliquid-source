@@ -372,6 +372,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xD9 and window[pos] >= 0xF0:
+        two = window[pos]
+        pos += 1
+        names = ("f2xm1", "fyl2x", "fptan", "fpatan", "fxtract", "fprem1",
+                 "fdecstp", "fincstp", "fprem", "fyl2xp1", "fsqrt", "fsincos",
+                 "frndint", "fscale", "fsin", "fcos")
+        return finish(names[two & 15])
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1049,6 +1056,49 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("f2xm1", "fyl2x", "fptan", "fpatan", "fxtract", "fprem1",
+                    "fdecstp", "fincstp", "fprem", "fyl2xp1", "fsqrt", "fsincos",
+                    "frndint", "fscale", "fsin", "fcos"):
+            st = getattr(self, "st", None)
+            if st is None:
+                st = self.st = [0.0]
+            value = st[0]
+            if op in ("fdecstp", "fincstp"):
+                pass
+            elif op == "f2xm1":
+                st[0] = 2.0 ** value - 1.0
+            elif op == "fyl2x":
+                st[1] = st[1] * math.log2(value)
+                st.pop(0)
+            elif op == "fptan":
+                st[0] = math.tan(value)
+                st.insert(0, 1.0)
+            elif op == "fpatan":
+                st[1] = math.atan2(st[1], value)
+                st.pop(0)
+            elif op == "fxtract":
+                mantissa, exponent = math.frexp(value)
+                st[0] = float(exponent - 1)
+                st.insert(0, mantissa * 2.0)
+            elif op in ("fprem", "fprem1"):
+                quotient = math.floor(value / st[1]) if op == "fprem" else round(value / st[1])
+                st[0] = value - quotient * st[1]
+            elif op == "fyl2xp1":
+                st[1] = st[1] * math.log2(value + 1.0)
+                st.pop(0)
+            elif op == "fsqrt":
+                st[0] = math.sqrt(value) if value >= 0 else math.nan
+            elif op == "fsincos":
+                st[0] = math.sin(value)
+                st.insert(0, math.cos(value))
+            elif op == "frndint":
+                st[0] = float(round(value))
+            elif op == "fscale":
+                st[0] = value * 2.0 ** int(st[1])
+            elif op == "fsin":
+                st[0] = math.sin(value)
+            else:
+                st[0] = math.cos(value)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
