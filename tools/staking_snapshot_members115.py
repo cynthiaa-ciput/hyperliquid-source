@@ -346,6 +346,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] in (0x20, 0x21, 0x22, 0x23):
+        two = window[pos]; pos += 1
+        reg, rm = modrm()
+        if rm[0] != "r":
+            raise EvidenceError("control/debug register memory operand at %#x" % va)
+        return finish({0x20: "movcr", 0x22: "movtocr", 0x21: "movdr",
+                       0x23: "movtodr"}[two], rm, ("r", reg), 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1037,6 +1044,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("movcr", "movtocr", "movdr", "movtodr"):
+            raise Halt("unmodelled %s at %#x" % (op, row.va))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
