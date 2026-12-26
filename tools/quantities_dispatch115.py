@@ -366,6 +366,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xDF, 0xDB, 0xDD) and window[pos] < 0xC0 and (window[pos] >> 3 & 7) in ((1, 4, 6) if byte == 0xDF else (1,)):
+        reg, rm = modrm()
+        kind = reg & 7
+        if rm[0] != "m":
+            raise EvidenceError("x87 bcd memory operand at %#x" % va)
+        return finish({1: "fisttp", 4: "fbld", 6: "fbstp"}[kind], rm,
+                      w=10 if kind in (4, 6) else {0xDF: 2, 0xDB: 4, 0xDD: 8}[byte])
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1063,6 +1070,35 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fbld", "fbstp", "fisttp"):
+            st = getattr(self, "st", None)
+            if st is None:
+                st = self.st = []
+            if op == "fbld":
+                raw = self.memory.read(self.address(row.a), 10)
+                value = 0
+                for i in range(9):
+                    byte_pair = (raw >> (8 * i)) & 0xFF
+                    value += ((byte_pair & 0xF) + 10 * (byte_pair >> 4)) * 100 ** i
+                st.insert(0, float(-value if raw >> 79 else value))
+            elif op == "fbstp":
+                value = int(round(abs(st[0])))
+                raw = 0
+                for i in range(9):
+                    pair = value % 100
+                    value //= 100
+                    raw |= ((pair // 10) << 4 | pair % 10) << (8 * i)
+                if st[0] < 0:
+                    raw |= 1 << 79
+                self.memory.write(self.address(row.a), 10, raw)
+                st.pop(0)
+            else:
+                truncated = int(st[0]) if st[0] == st[0] else -(1 << (8 * width - 1))
+                bound = 1 << (8 * width - 1)
+                if not -bound <= truncated < bound:
+                    truncated = -bound
+                self.memory.write(self.address(row.a), width, truncated & MASK[width])
+                st.pop(0)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
