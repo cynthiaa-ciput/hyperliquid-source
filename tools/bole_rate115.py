@@ -337,6 +337,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x38
+            and window[pos + 1] in (0x08, 0x09, 0x0A)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        return finish({0x08: "psignb", 0x09: "psignw",
+                       0x0A: "psignd"}[two], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +923,19 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("psignb", "psignw", "psignd"):
+            lane = {"psignb": 1, "psignw": 2, "psignd": 4}[op]
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 16))
+            dest = self.xmm[row.a[1]]
+            result = 0
+            for i in range(16 // lane):
+                a = dest >> (8 * lane * i) & ((1 << (8 * lane)) - 1)
+                b = source >> (8 * lane * i) & ((1 << (8 * lane)) - 1)
+                b -= b >> (8 * lane - 1) << (8 * lane)
+                value = 0 if b == 0 else a if b > 0 else -a
+                result |= (value & ((1 << (8 * lane)) - 1)) << (8 * lane * i)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
