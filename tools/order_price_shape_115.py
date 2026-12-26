@@ -373,6 +373,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and opsize and window[pos] == 0x38 and window[pos + 1] in (0x03, 0x07, 0x41):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        return finish({0x03: "phaddsw", 0x07: "phsubsw", 0x41: "phminposuw"}[two],
+                      ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1073,6 +1078,23 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("phaddsw", "phsubsw", "phminposuw"):
+            source = self.xmm[row.b[1]] if row.b[0] == "x" else self.memory.read(self.address(row.b), 16)
+            if op == "phminposuw":
+                words = [source >> (16 * i) & 0xFFFF for i in range(8)]
+                at = words.index(min(words))
+                self.xmm[row.a[1]] = words[at] | at << 16
+            else:
+                lanes = []
+                for base in (self.xmm[row.a[1]], source):
+                    for i in range(4):
+                        pair = []
+                        for j in range(2):
+                            v = base >> (16 * (2 * i + j)) & 0xFFFF
+                            pair.append(v - 0x10000 if v & 0x8000 else v)
+                        total = pair[0] + pair[1] if op == "phaddsw" else pair[0] - pair[1]
+                        lanes.append(max(-0x8000, min(0x7FFF, total)) & 0xFFFF)
+                self.xmm[row.a[1]] = sum(v << (16 * i) for i, v in enumerate(lanes))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
