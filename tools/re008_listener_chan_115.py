@@ -380,6 +380,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xF8, 0xF9):
+        # CLC/STC (Intel SDM Vol. 2): clear/set CF only.
+        return finish("clc" if byte == 0xF8 else "stc")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1047,6 +1050,10 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "clc":
+            self.cf = False
+        elif op == "stc":
+            self.cf = True
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
