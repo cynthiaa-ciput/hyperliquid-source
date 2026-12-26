@@ -356,6 +356,23 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and not rep and not repne and window[pos] in (0x12, 0x13, 0x14, 0x16):
+        two = window[pos]; pos += 1
+        reg, rm = modrm(True)
+        if two == 0x14:
+            return finish("unpcklpd" if opsize else "unpcklps", ("x", reg), rm, 16)
+        if two == 0x13:
+            if rm[0] == "x":
+                raise EvidenceError("movlps store register operand at %#x" % va)
+            return finish("movlpdout" if opsize else "movlpsout", rm, ("x", reg), 8)
+        if rm[0] == "x":
+            if opsize:
+                raise EvidenceError("movhlps prefix at %#x" % va)
+            return finish("movhlps" if two == 0x12 else "movlhps",
+                          ("x", reg), rm, 16)
+        return finish({(0x12, False): "movlps", (0x12, True): "movlpd",
+                       (0x16, False): "movhps", (0x16, True): "movhpd"}[(two, opsize)],
+                      ("x", reg), rm, 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -970,6 +987,26 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("movhlps", "movlhps", "movlps", "movhps", "movlpd", "movhpd",
+                    "movlpsout", "movlpdout", "unpcklps", "unpcklpd"):
+            if op in ("movlpsout", "movlpdout"):
+                self.memory.write(self.address(row.a), 8, self.xmm[row.b[1]] & 0xFFFFFFFFFFFFFFFF)
+            elif op == "movhlps":
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & 0xFFFFFFFFFFFFFFFF) | (self.xmm[row.b[1]] & 0xFFFFFFFFFFFFFFFF) << 64
+            elif op == "movlhps":
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~0xFFFFFFFFFFFFFFFF) | self.xmm[row.b[1]] & 0xFFFFFFFFFFFFFFFF
+            elif op in ("movlps", "movlpd"):
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~0xFFFFFFFFFFFFFFFF) | self.memory.read(self.address(row.b), 8)
+            elif op in ("movhps", "movhpd"):
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & 0xFFFFFFFFFFFFFFFF) | self.memory.read(self.address(row.b), 8) << 64
+            else:
+                source = self.xmm[row.b[1]] if row.b[0] == "x" else self.memory.read(self.address(row.b), 16)
+                size = 8 if op == "unpcklpd" else 4
+                lanes = []
+                for i in range(16 // (2 * size)):
+                    lanes.append(self.xmm[row.a[1]] >> (8 * size * i) & ((1 << (8 * size)) - 1))
+                    lanes.append(source >> (8 * size * i) & ((1 << (8 * size)) - 1))
+                self.xmm[row.a[1]] = sum(v << (8 * size * i) for i, v in enumerate(lanes))
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
