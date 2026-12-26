@@ -379,6 +379,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xF5, 0xF8, 0xF9, 0xFC, 0xFD):
+        return finish({0xF5: "cmc", 0xF8: "clc", 0xF9: "stc",
+                       0xFC: "cld", 0xFD: "std"}[byte], w=1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1064,6 +1067,17 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("cmc", "clc", "stc", "cld", "std"):
+            if op == "cmc":
+                self.cf = not self.cf
+            elif op == "clc":
+                self.cf = False
+            elif op == "stc":
+                self.cf = True
+            elif op == "cld":
+                self.df = False
+            else:
+                self.df = True
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
