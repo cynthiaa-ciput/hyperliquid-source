@@ -347,6 +347,15 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0x38 and window[pos + 1] in (0xF8, 0xF9):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm()
+        if two == 0xF9 and not (opsize or rep or repne):
+            return finish("movdiri", rm, ("r", reg), width)
+        if two == 0xF8 and (opsize or rep or repne):
+            return finish("movdir64b" if opsize else "enqcmds" if rep else "enqcmd",
+                          ("r", reg), rm, width)
+        raise EvidenceError("unsupported movdir form at %#x" % va)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1030,6 +1039,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("movdiri", "movdir64b", "enqcmd", "enqcmds"):
+            raise Halt("unmodelled %s at %#x" % (op, row.va))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
