@@ -383,6 +383,18 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0x01 and window[pos + 1] in (0xFC, 0xE8):
+        two = window[pos + 1]; pos += 2
+        return finish("clzero" if two == 0xFC else "serialize", w=8)
+    if byte == 0x0F and window[pos] == 0x1C:
+        pos += 1
+        reg, rm = modrm()
+        if (reg & 7) != 0 or rm[0] != "m":
+            raise EvidenceError("unsupported cldemote form at %#x" % va)
+        return finish("cldemote", rm, w=8)
+    if byte == 0x0F and rep and window[pos] == 0x09:
+        pos += 1
+        return finish("wbnoinvd", w=8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1055,6 +1067,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("clzero", "cldemote", "wbnoinvd", "serialize"):
+            if op == "clzero":
+                base = self.regs[0] & ~63
+                for i in range(8):
+                    self.memory.write(base + 8 * i, 8, 0)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
