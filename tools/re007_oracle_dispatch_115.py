@@ -430,6 +430,18 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xDF, 0xDB, 0xDD):
+        reg, rm = modrm()
+        forms = {(0xDF, 0): ("fild", 2), (0xDF, 1): ("fisttp", 2),
+                 (0xDF, 2): ("fist", 2), (0xDF, 3): ("fistp", 2),
+                 (0xDF, 5): ("fild", 8), (0xDF, 7): ("fistp", 8),
+                 (0xDB, 0): ("fild", 4), (0xDB, 1): ("fisttp", 4),
+                 (0xDB, 2): ("fist", 4), (0xDB, 3): ("fistp", 4),
+                 (0xDD, 1): ("fisttp", 8)}
+        if rm[0] == "r" or (byte, reg & 7) not in forms:
+            raise EvidenceError("unsupported x87 integer form at %#x" % va)
+        name, size = forms[(byte, reg & 7)]
+        return finish(name, rm, w=size)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1118,6 +1130,18 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fild", "fist", "fistp", "fisttp"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            if op == "fild":
+                v = self.memory.read(self.address(row.a), width)
+                stack.append(float(v - (1 << (8 * width)) if v >> (8 * width - 1) else v))
+            else:
+                n = int(stack[-1]) if op == "fisttp" else round(stack[-1])
+                self.memory.write(self.address(row.a), width, n)
+                if op in ("fistp", "fisttp"):
+                    stack.pop()
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
