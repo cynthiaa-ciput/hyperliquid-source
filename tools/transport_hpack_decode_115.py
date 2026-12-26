@@ -382,6 +382,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and window[pos] == 0xAE
+            and not opsize and not rep and not repne
+            and window[pos + 1] >> 6 != 3
+            and (window[pos + 1] >> 3 & 7) in (2, 3)):
+        pos += 1
+        reg, rm = modrm()
+        return finish("ldmxcsr" if reg & 7 == 2 else "stmxcsr", rm, w=4)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1095,6 +1102,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "ldmxcsr":
+            self.mxcsr = self.memory.read(self.address(row.a), 4)
+        elif op == "stmxcsr":
+            self.memory.write(self.address(row.a), 4,
+                              getattr(self, "mxcsr", 0x1F80))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
