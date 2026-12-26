@@ -387,6 +387,16 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xD6 and (opsize or rep or repne):
+        pos += 1
+        reg, rm = modrm(True)
+        if rep:
+            return finish("movq2dq", ("x", reg), rm, 8)
+        if repne:
+            if rm[0] != "x":
+                raise EvidenceError("movdq2q register operand at %#x" % va)
+            return finish("movdq2q", ("x", reg), rm, 8)
+        return finish("movqstore", rm, ("x", reg), 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1098,6 +1108,15 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("movq2dq", "movdq2q", "movqstore"):
+            if op == "movq2dq":
+                self.xmm[row.a[1]] = self.low(row.b)
+            elif op == "movdq2q":
+                self.xmm[row.a[1]] = self.xmm[row.b[1]] & MASK[8]
+            elif row.a[0] == "x":
+                self.xmm[row.a[1]] = self.xmm[row.b[1]] & MASK[8]
+            else:
+                self.memory.write(self.address(row.a), 8, self.xmm[row.b[1]] & MASK[8])
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
