@@ -337,6 +337,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and not opsize and not rep and not repne and window[pos] == 0xF7:
+        pos += 1
+        reg, rm = modrm(True)
+        if rm[0] != "x":
+            raise EvidenceError("maskmovq register operand at %#x" % va)
+        return finish("maskmovq", ("x", reg), rm, 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +923,13 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "maskmovq":
+            data = self.xmm[row.a[1]] & MASK[8]
+            mask = self.xmm[row.b[1]] & MASK[8]
+            for i in range(8):
+                if mask >> (8 * i + 7) & 1:
+                    self.memory.write((self.regs[7] + i) & MASK[8], 1,
+                                      (data >> (8 * i)) & 0xFF)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
