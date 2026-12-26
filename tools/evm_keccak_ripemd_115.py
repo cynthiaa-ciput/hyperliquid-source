@@ -384,6 +384,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xB3:
+        # BTR r/m, reg (Intel SDM Vol. 2).
+        pos += 1
+        reg, rm = modrm()
+        return finish("btrbit", rm, ("r", reg), width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1065,6 +1070,23 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+
+        elif op in ("btc", "btrbit"):
+            # BTC/BTR (Intel SDM Vol. 2): CF = old bit; complement/clear it.
+            # A memory base takes a signed bit offset from the base address.
+            if row.a[0] == "m":
+                index = self.get(row.b, width)
+                signed = index - (1 << (8 * width)) if index & SIGN[width] else index
+                addr = (self.address(row.a) + (signed >> 3)) & MASK[8]
+                byte = self.memory.read(addr, 1)
+                self.cf = bool(byte >> (signed & 7) & 1)
+                byte = byte ^ (1 << (signed & 7)) if op == "btc" else byte & ~(1 << (signed & 7))
+                self.memory.write(addr, 1, byte)
+            else:
+                bit = self.get(row.b, width) & (8 * width - 1)
+                value = self.get(row.a, width)
+                self.cf = bool(value >> bit & 1)
+                self.put(row.a, width, value ^ (1 << bit) if op == "btc" else value & ~(1 << bit))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
