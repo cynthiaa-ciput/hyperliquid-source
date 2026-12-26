@@ -336,6 +336,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xA6, 0xA7, 0xAE, 0xAF) and not rep and not repne:
+        return finish({0xA6: "cmpsb", 0xA7: "cmps", 0xAE: "scasb",
+                       0xAF: "scas"}[byte], w=1 if byte in (0xA6, 0xAE) else width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +920,15 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("cmpsb", "cmps", "scasb", "scas"):
+            step = -width if getattr(self, "df", False) else width
+            right = self.memory.read(self.regs[7], width)
+            left = (self.memory.read(self.regs[6], width)
+                    if op.startswith("cmps") else self.regs[0] & ((1 << (8 * width)) - 1))
+            self.add_sub(left, right, 0, width, True)
+            self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+            if op.startswith("cmps"):
+                self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
         elif op == "ret":
             return self.pop()
         elif op in ("paddw", "psubw", "psubd"):
