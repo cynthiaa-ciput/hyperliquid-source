@@ -367,6 +367,24 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xDA, 0xDE) and window[pos] in (0xE9, 0xD9):
+        mod_rm = window[pos]; pos += 1
+        return finish("fucompp" if byte == 0xDA else "fcompp", w=8)
+    if byte in (0xD8, 0xDC, 0xDD):
+        mod_rm = window[pos]
+        if mod_rm >= 0xC0 and ((byte == 0xD8 and (mod_rm & 0xF0) in (0xD0, 0xD8))
+                               or (byte == 0xDD and (mod_rm & 0xF0) in (0xE0, 0xE8))):
+            pos += 1
+            return finish({0xD0: "fcom", 0xD8: "fcomp", 0xE0: "fucom",
+                           0xE8: "fucomp"}[mod_rm & 0xF8], w=8,
+                          cc=(mod_rm & 7) | 0x10)
+        if byte in (0xD8, 0xDC):
+            reg, rm = modrm()
+            if rm[0] == "r" or (reg & 7) not in (2, 3):
+                raise EvidenceError("unsupported x87 compare at %#x" % va)
+            return finish("fcom" if reg & 7 == 2 else "fcomp", rm,
+                          w=4 if byte == 0xD8 else 8)
+        raise EvidenceError("unsupported x87 compare at %#x" % va)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1048,6 +1066,32 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fcom", "fcomp", "fucom", "fucomp", "fcompp", "fucompp"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            if row.a is not None:
+                bits = self.memory.read(self.address(row.a), width)
+                other = struct.unpack("<f" if width == 4 else "<d",
+                        struct.pack("<I" if width == 4 else "<Q", bits))[0]
+            elif op in ("fcompp", "fucompp"):
+                other = stack[-2]
+            else:
+                other = stack[-1 - (row.cc & 7)]
+            left = stack[-1]
+            if left != left or other != other:
+                code = 0x4500
+            elif left > other:
+                code = 0x0000
+            elif left < other:
+                code = 0x0100
+            else:
+                code = 0x4000
+            self.x87sw = (getattr(self, "x87sw", 0) & ~0x4700) | code
+            if op in ("fcomp", "fucomp"):
+                stack.pop()
+            elif op in ("fcompp", "fucompp"):
+                del stack[-2:]
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
