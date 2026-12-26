@@ -374,6 +374,16 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and rep and not opsize and not repne and window[pos] == 0x01 and window[pos + 1] in (0xEC, 0xED, 0xEE, 0xEF):
+        two = window[pos + 1]
+        pos += 2
+        return finish({0xEC: "uiret", 0xED: "testui", 0xEE: "clui", 0xEF: "stui"}[two])
+    if byte == 0x0F and rep and not opsize and not repne and window[pos] == 0x38 and window[pos + 1] == 0xF1:
+        pos += 2
+        reg, rm = modrm()
+        if reg & 7:
+            raise EvidenceError("unsupported senduipi at %#x" % va)
+        return finish("senduipi", rm, w=8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1045,6 +1055,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("clui", "stui", "testui", "uiret", "senduipi"):
+            raise Halt("unmodelled user interrupt " + op)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
