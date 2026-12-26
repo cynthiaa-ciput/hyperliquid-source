@@ -378,6 +378,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0x33:
+        # RDPMC (Intel SDM Vol. 2): EDX:EAX = PMC[ECX].
+        pos += 1
+        return finish("rdpmc")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1106,6 +1110,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "rdpmc":
+            count = getattr(self, "pmc", 0)
+            self.pmc = count + 1
+            self.regs[RAX] = count & 0xFFFFFFFF
+            self.regs[RDX] = count >> 32 & 0xFFFFFFFF
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
