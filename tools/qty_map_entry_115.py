@@ -378,6 +378,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0xAE
+            and window[pos + 1] >> 6 != 3
+            and (window[pos + 1] >> 3 & 7) in (6, 7)):
+        pos += 1
+        reg, rm = modrm()
+        return finish("clwb" if reg & 7 == 6 else "clflushopt", rm, w=1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1106,6 +1112,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("clwb", "clflushopt"):
+            pass
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
