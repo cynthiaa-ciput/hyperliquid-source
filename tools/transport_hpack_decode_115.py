@@ -382,6 +382,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and window[pos] == 0x38 and window[pos + 1] == 0xF6
+            and opsize != rep and not repne):
+        pos += 2
+        reg, rm = modrm()
+        return finish("adcx" if opsize else "adox", ("r", reg), rm,
+                      8 if wide else 4)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1095,6 +1101,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("adcx", "adox"):
+            carry = int(self.cf) if op == "adcx" else int(self.of)
+            total = self.get(row.a, width) + self.get(row.b, width) + carry
+            self.put(row.a, width, total)
+            if op == "adcx":
+                self.cf = total > (1 << (8 * width)) - 1
+            else:
+                self.of = total > (1 << (8 * width)) - 1
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
