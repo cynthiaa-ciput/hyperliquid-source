@@ -374,6 +374,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] in (0x08, 0x09):
+        # INVD/WBINVD (Intel SDM Vol. 2): privileged cache operations.
+        two = window[pos]
+        pos += 1
+        return finish("invd" if two == 0x08 else "wbinvd")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1061,6 +1066,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("invd", "wbinvd"):
+            raise Halt("%s at %#x" % (op, row.va))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
