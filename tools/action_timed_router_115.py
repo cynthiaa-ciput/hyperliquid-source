@@ -383,6 +383,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x38
+            and 0x30 <= window[pos + 1] <= 0x35):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        return finish("pmovzx", ("x", reg), rm, 16, cc=two)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1055,6 +1060,19 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "pmovzx":
+            src_lane, dst_lane = {0x30: (1, 2), 0x31: (1, 4),
+                                  0x32: (1, 8), 0x33: (2, 4),
+                                  0x34: (2, 8), 0x35: (4, 8)}[row.cc]
+            lanes = 16 // dst_lane
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b),
+                                            src_lane * lanes))
+            result = 0
+            for i in range(lanes):
+                lane = source >> (8 * src_lane * i) & ((1 << (8 * src_lane)) - 1)
+                result |= lane << (8 * dst_lane * i)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
