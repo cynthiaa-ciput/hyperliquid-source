@@ -383,6 +383,18 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and rep and window[pos] in (0x2A, 0x2C, 0x2D):
+        two = window[pos]; pos += 1
+        if two == 0x2A:
+            reg, rm = modrm()
+            return finish("cvtsi2ss", ("x", reg), rm, width)
+        reg, rm = modrm(True)
+        return finish("cvttss2si" if two == 0x2C else "cvtss2si",
+                      ("r", reg), rm, width)
+    if byte == 0x0F and repne and window[pos] == 0x2D:
+        pos += 1
+        reg, rm = modrm(True)
+        return finish("cvtsd2si", ("r", reg), rm, width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1068,6 +1080,20 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "cvtsi2ss":
+            v = self.get(row.b, width)
+            v -= (v >> (8 * width - 1)) << (8 * width)
+            bits = struct.unpack("<I", struct.pack("<f", float(v)))[0]
+            self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~0xFFFFFFFF) | bits
+        elif op in ("cvtss2si", "cvttss2si", "cvtsd2si"):
+            if op == "cvtsd2si":
+                bits = self.xmm[row.b[1]] & 0xFFFFFFFFFFFFFFFF if row.b[0] == "x" else self.memory.read(self.address(row.b), 8)
+                v = struct.unpack("<d", struct.pack("<Q", bits))[0]
+            else:
+                bits = self.xmm[row.b[1]] & 0xFFFFFFFF if row.b[0] == "x" else self.memory.read(self.address(row.b), 4)
+                v = struct.unpack("<f", struct.pack("<I", bits))[0]
+            n = int(v) if op == "cvttss2si" else round(v)
+            self.put(row.a, width, n)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
