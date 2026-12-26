@@ -365,6 +365,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x86:
+        # XCHG r/m8, r8 (Intel SDM Vol. 2).
+        reg, rm = modrm()
+        return finish("xchg", rm, ("r", reg), 1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
