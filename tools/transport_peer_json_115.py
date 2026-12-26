@@ -372,6 +372,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xE4, 0xE5, 0xE6, 0xE7, 0xEC, 0xED, 0xEE, 0xEF):
+        # IN/OUT (Intel SDM Vol. 2): port I/O is not modelled.
+        port = immediate(1) & 0xFF if byte <= 0xE7 else None
+        return finish("ioport", ("i", port) if port is not None else None,
+                      w=1 if byte in (0xE4, 0xE6, 0xEC, 0xEE) else width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1073,6 +1078,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "ioport":
+            raise Halt("unmodelled port io at %#x" % row.va)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
