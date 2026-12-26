@@ -372,6 +372,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x3A
+            and window[pos + 1] == 0xDF):
+        pos += 2
+        reg, rm = modrm(True)
+        value = immediate(1) & 0xFF
+        return finish("aeskeygenassist", ("x", reg), rm, 16, target=value)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1049,6 +1055,24 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "aeskeygenassist":
+            def gf_mul(a, b):
+                result = 0
+                for _ in range(8):
+                    if b & 1:
+                        result ^= a
+                    a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+                    b >>= 1
+                return result
+            def sbox(a):
+                inv = 0 if a == 0 else next(i for i in range(1, 256) if gf_mul(a, i) == 1)
+                return inv ^ ((inv << 1 | inv >> 7) & 0xFF) ^ ((inv << 2 | inv >> 6) & 0xFF) ^ ((inv << 3 | inv >> 5) & 0xFF) ^ ((inv << 4 | inv >> 4) & 0xFF) ^ 0x63
+            src = self.vector(row.b)
+            word = (src >> 96) & MASK[4]
+            sub = sum(sbox((word >> (8 * i)) & 0xFF) << (8 * i) for i in range(4))
+            rotated = ((word >> 8) | (word << 24)) & MASK[4]
+            sub_rot = sum(sbox((rotated >> (8 * i)) & 0xFF) << (8 * i) for i in range(4)) ^ row.target
+            self.xmm[row.a[1]] = sub | sub_rot << 32 | sub << 64 | sub_rot << 96
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
