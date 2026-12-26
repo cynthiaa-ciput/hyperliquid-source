@@ -383,6 +383,17 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC5 and not opsize and not rep and not repne:
+        vex = window[pos]
+        if vex & 4 or (vex & 3) != 1 or window[pos + 1] not in (0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F):
+            raise EvidenceError("unsupported VEX arith pd at %#x" % va)
+        src1 = (~(vex >> 3)) & 15
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish({0x58: "vaddpd", 0x59: "vmulpd", 0x5C: "vsubpd",
+                       0x5D: "vminpd", 0x5E: "vdivpd", 0x5F: "vmaxpd"}[two],
+                      ("x", reg), rm, 16, cc=src1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1068,6 +1079,17 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("vaddpd", "vmulpd", "vsubpd", "vminpd", "vdivpd", "vmaxpd"):
+            left, right = self.xmm[row.cc], self.vector(row.b)
+            lanes = []
+            for shift in (0, 64):
+                a, b = to_float(left >> shift), to_float(right >> shift)
+                result = {"vaddpd": a + b, "vmulpd": a * b, "vsubpd": a - b,
+                          "vdivpd": fdiv(a, b),
+                          "vminpd": a if a < b else b,
+                          "vmaxpd": a if a > b else b}[op]
+                lanes.append(to_bits(result))
+            self.xmm[row.a[1]] = lanes[0] | lanes[1] << 64
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
