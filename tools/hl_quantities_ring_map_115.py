@@ -372,6 +372,15 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x3A
+            and window[pos + 1] in (0x17, 0x21)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        value = immediate(1) & 0xFF
+        if two == 0x17:
+            return finish("extractps", ("r", rm[1]) if rm[0] == "x" else rm,
+                          ("x", reg), 4, target=value)
+        return finish("insertps", ("x", reg), rm, 16, target=value)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1056,6 +1065,19 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "extractps":
+            self.put(row.a, 4, self.xmm[row.b[1]] >> (32 * (row.target & 3)))
+        elif op == "insertps":
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 4))
+            lane = source >> (32 * (row.target >> 6 & 3)) & 0xFFFFFFFF
+            dest = row.target >> 4 & 3
+            result = (self.xmm[row.a[1]] & ~(0xFFFFFFFF << (32 * dest))
+                      | lane << (32 * dest))
+            for i in range(4):
+                if row.target >> i & 1:
+                    result &= ~(0xFFFFFFFF << (32 * i))
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
