@@ -381,6 +381,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xC7 and ((window[pos + 1] >> 3) & 7) == 1:
+        # CMPXCHG8B/16B (Intel SDM Vol. 2).
+        pos += 1
+        reg, rm = modrm()
+        if rm[0] == "r":
+            raise EvidenceError("cmpxchg8b register operand at %#x" % va)
+        return finish("cmpxchg8b", rm, w=16 if wide else 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1087,6 +1094,26 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "cmpxchg8b":
+            addr = self.address(row.a)
+            if width == 16:
+                current = self.memory.read(addr, 16)
+                wanted = self.regs[RDX] << 64 | self.regs[RAX]
+                self.zf = current == wanted
+                if self.zf:
+                    self.memory.write(addr, 16, self.regs[RCX] << 64 | self.regs[RBX])
+                else:
+                    self.regs[RAX] = current & MASK[8]
+                    self.regs[RDX] = current >> 64
+            else:
+                current = self.memory.read(addr, 8)
+                wanted = (self.regs[RDX] & MASK[4]) << 32 | (self.regs[RAX] & MASK[4])
+                self.zf = current == wanted
+                if self.zf:
+                    self.memory.write(addr, 8, (self.regs[RCX] & MASK[4]) << 32 | (self.regs[RBX] & MASK[4]))
+                else:
+                    self.regs[RAX] = current & MASK[4]
+                    self.regs[RDX] = current >> 32
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
