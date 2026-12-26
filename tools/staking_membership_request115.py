@@ -348,6 +348,20 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xDB and window[pos] in (0xE2, 0xE3):
+        mod_rm = window[pos]; pos += 1
+        return finish("fnclex" if mod_rm == 0xE2 else "fninit", w=8)
+    if byte == 0xDF and window[pos] == 0xE0:
+        pos += 1
+        return finish("fnstswax", w=8)
+    if byte == 0xDD and 0xC0 <= window[pos] <= 0xC7:
+        mod_rm = window[pos]; pos += 1
+        return finish("ffree", w=8, cc=mod_rm & 7)
+    if byte == 0xD9:
+        reg, rm = modrm()
+        if rm[0] == "r" or (reg & 7) not in (5, 7):
+            raise EvidenceError("unsupported x87 control form at %#x" % va)
+        return finish("fldcw" if reg & 7 == 5 else "fnstcw", rm, w=2)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1033,6 +1047,19 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fninit", "fnclex", "fnstswax", "ffree", "fldcw", "fnstcw"):
+            if op == "fninit":
+                self.x87 = []
+            elif op == "fnstswax":
+                self.regs[0] = (self.regs[0] & ~0xFFFF) | getattr(self, "x87sw", 0)
+            elif op == "ffree":
+                stack = getattr(self, "x87", [])
+                if stack and row.cc < len(stack):
+                    del stack[-1 - row.cc]
+            elif op == "fldcw":
+                self.x87cw = self.memory.read(self.address(row.a), 2)
+            elif op == "fnstcw":
+                self.memory.write(self.address(row.a), 2, getattr(self, "x87cw", 0x037F))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
