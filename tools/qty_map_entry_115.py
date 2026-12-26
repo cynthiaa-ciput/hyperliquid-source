@@ -378,6 +378,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] in (0xA8, 0xA9):
+        # PUSH GS / POP GS (Intel SDM Vol. 2).
+        two = window[pos]
+        pos += 1
+        return finish("pushgs" if two == 0xA8 else "popgs", w=2 if opsize else 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1106,6 +1111,10 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "pushgs":
+            self.push(getattr(self, "gs", 0), width)
+        elif op == "popgs":
+            self.gs = self.pop(width) & 0xFFFF
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
