@@ -383,6 +383,22 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and rep and window[pos] == 0xAE
+            and (window[pos + 1] >> 3 & 7) == 5 and window[pos + 1] >= 0xC0):
+        pos += 1
+        reg, rm = modrm()
+        return finish("incsspq", rm, w=width)
+    if byte == 0x0F and rep and window[pos] == 0x1E and window[pos + 1] == 0xFB:
+        pos += 2
+        return finish("endbr32", w=8)
+    if (byte == 0x0F and rep and window[pos] == 0x1E
+            and (window[pos + 1] >> 3 & 7) == 1 and window[pos + 1] >= 0xC0):
+        pos += 1
+        reg, rm = modrm()
+        return finish("rdsspq", rm, w=width)
+    if byte == 0x0F and rep and window[pos] == 0x01 and window[pos + 1] == 0xEA:
+        pos += 2
+        return finish("setssbsy", w=8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1084,6 +1100,9 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("incsspq", "rdsspq", "endbr32", "setssbsy"):
+            if op != "endbr32":
+                raise Halt("unmodelled %s at %#x" % (op, row.va))
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
