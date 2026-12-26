@@ -374,6 +374,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0x9E, 0x9F):
+        # SAHF/LAHF (Intel SDM Vol. 2): AH <-> SF:ZF:0:AF:0:PF:1:CF.
+        return finish("sahf" if byte == 0x9E else "lahf")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1067,6 +1070,18 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "lahf":
+            flags = (int(self.sf) << 7 | int(self.zf) << 6
+                     | int(getattr(self, "af", False)) << 4
+                     | int(self.pf) << 2 | 1 << 1 | int(self.cf))
+            self.regs[0] = (self.regs[0] & ~0xFF00) | flags << 8
+        elif op == "sahf":
+            flags = self.regs[0] >> 8 & 0xFF
+            self.sf = bool(flags & 0x80)
+            self.zf = bool(flags & 0x40)
+            self.af = bool(flags & 0x10)
+            self.pf = bool(flags & 4)
+            self.cf = bool(flags & 1)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
