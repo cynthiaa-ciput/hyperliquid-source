@@ -384,6 +384,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xE0, 0xE1, 0xE2, 0xE3):
+        rel = immediate(1)
+        return finish({0xE0: "loopne", 0xE1: "loope", 0xE2: "loop",
+                       0xE3: "jrcxz"}[byte], w=8, target=va + pos + rel)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1065,6 +1069,15 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("loop", "loope", "loopne", "jrcxz"):
+            if op == "jrcxz":
+                taken = self.regs[1] == 0
+            else:
+                self.regs[1] = (self.regs[1] - 1) & ((1 << 64) - 1)
+                taken = self.regs[1] != 0 and (op == "loop"
+                        or (op == "loope") == self.zf)
+            if taken:
+                return row.target
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
