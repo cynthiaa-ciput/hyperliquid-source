@@ -386,6 +386,18 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC4 and not opsize and not rep and not repne:
+        vex1, vex2 = window[pos], window[pos + 1]
+        if (vex1 & 31) != 2 or window[pos + 2] != 0xF3 or vex2 & 4 or (vex2 & 3):
+            raise EvidenceError("unsupported VEX blsi at %#x" % va)
+        dest = (~(vex2 >> 3)) & 15
+        wide_vex = bool(vex2 & 0x80)
+        pos += 3
+        reg, rm = modrm()
+        if reg & 7 not in (1, 2, 3):
+            raise EvidenceError("unsupported VEX blsi group at %#x" % va)
+        return finish({1: "blsr", 2: "blsmsk", 3: "blsi"}[reg & 7],
+                      ("r", dest), rm, 8 if wide_vex else 4)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -944,6 +956,16 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("blsr", "blsmsk", "blsi"):
+            source = self.get(row.b, width)
+            result = {"blsi": source & (-source & MASK[width]),
+                      "blsmsk": source ^ (source - 1),
+                      "blsr": source & (source - 1)}[op] & MASK[width]
+            self.cf = source == 0
+            self.of = self.af = self.pf = False
+            self.zf = result == 0
+            self.sf = bool(result & SIGN[width])
+            self.put(row.a, width, result)
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
