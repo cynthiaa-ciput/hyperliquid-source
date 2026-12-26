@@ -349,6 +349,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xCD:
+        return finish("int", w=1, cc=immediate(1) & 0xFF)
+    if byte in (0xF1, 0xCF, 0xF4):
+        return finish({0xF1: "int1", 0xCF: "iret", 0xF4: "hlt"}[byte], w=1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -998,6 +1002,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("int", "int1", "iret", "hlt"):
+            raise Halt("unmodelled %s at %#x" % (op, row.va))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
