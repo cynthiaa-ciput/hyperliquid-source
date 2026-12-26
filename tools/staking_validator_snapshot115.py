@@ -349,6 +349,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0x31:
+        # RDTSC (Intel SDM Vol. 2): EDX:EAX = timestamp counter.
+        pos += 1
+        return finish("rdtsc")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1065,6 +1069,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "rdtsc":
+            count = getattr(self, "tsc", 0)
+            self.tsc = count + 1
+            self.regs[RAX] = count & 0xFFFFFFFF
+            self.regs[RDX] = count >> 32 & 0xFFFFFFFF
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
