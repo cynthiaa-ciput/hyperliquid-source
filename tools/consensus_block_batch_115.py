@@ -361,6 +361,29 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] in (0x1A, 0x1B):
+        two = window[pos]
+        pos += 1
+        reg, rm = modrm()
+        if two == 0x1B and rep:
+            name = "bndmk"
+        elif two == 0x1A and opsize:
+            name = "bndmov"
+        elif two == 0x1B and opsize:
+            name = "bndmovstore"
+        elif two == 0x1A and rep:
+            name = "bndcl"
+        elif two == 0x1A and repne:
+            name = "bndcu"
+        elif two == 0x1B and repne:
+            name = "bndcn"
+        elif two == 0x1A and not opsize and not rep and not repne:
+            name = "bndldx"
+        elif two == 0x1B and not opsize and not rep and not repne:
+            name = "bndstx"
+        else:
+            raise EvidenceError("unsupported MPX at %#x" % va)
+        return finish(name, ("r", reg), rm, 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1045,6 +1068,35 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("bndmk", "bndmov", "bndmovstore", "bndcl", "bndcu", "bndcn",
+                    "bndldx", "bndstx"):
+            bnd = getattr(self, "bnd", None)
+            if bnd is None:
+                bnd = self.bnd = [(0, (1 << 64) - 1)] * 4
+            index = row.a[1] & 3
+            if op == "bndmk":
+                addr = self.address(row.b)
+                bnd[index] = (addr, (addr + self.regs[1]) & MASK[8])
+            elif op == "bndmov":
+                if row.b[0] == "r":
+                    bnd[index] = bnd[row.b[1] & 3]
+                else:
+                    addr = self.address(row.b)
+                    bnd[index] = (self.memory.read(addr, 8),
+                                  self.memory.read((addr + 8) & MASK[8], 8))
+            elif op in ("bndmovstore", "bndstx"):
+                addr = self.address(row.b)
+                self.memory.write(addr, 8, bnd[index][0])
+                self.memory.write((addr + 8) & MASK[8], 8, bnd[index][1])
+            elif op == "bndldx":
+                addr = self.address(row.b)
+                bnd[index] = (self.memory.read(addr, 8),
+                              self.memory.read((addr + 8) & MASK[8], 8))
+            else:
+                value = self.get(row.b, 8)
+                low, high = bnd[index]
+                if (op == "bndcl" and value < low) or (op in ("bndcu", "bndcn") and value > high):
+                    raise Halt("bound range exceeded")
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
