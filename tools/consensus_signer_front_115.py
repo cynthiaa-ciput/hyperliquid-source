@@ -364,6 +364,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if 0x91 <= byte <= 0x97:
+        return finish("xchgrax", ("r", 0),
+                      ("r", (byte & 7) | ((rex & 1) << 3)), width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1046,6 +1049,10 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "xchgrax":
+            left, right = self.get(row.a, width), self.get(row.b, width)
+            self.put(row.a, width, right)
+            self.put(row.b, width, left)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
