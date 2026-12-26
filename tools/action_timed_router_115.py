@@ -383,6 +383,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xDA, 0xDB) and 0xC0 <= window[pos] <= 0xDF:
+        mod_rm = window[pos]; pos += 1
+        names = {(0xDA, 0): "fcmovb", (0xDA, 1): "fcmove", (0xDA, 2): "fcmovbe",
+                 (0xDA, 3): "fcmovu", (0xDB, 0): "fcmovnb", (0xDB, 1): "fcmovne",
+                 (0xDB, 2): "fcmovnbe", (0xDB, 3): "fcmovnu"}
+        return finish(names[(byte, mod_rm >> 3 & 3)], w=8, cc=mod_rm & 7)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1055,6 +1061,18 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fcmovb", "fcmove", "fcmovbe", "fcmovu", "fcmovnb",
+                    "fcmovne", "fcmovnbe", "fcmovnu"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            taken = {"fcmovb": self.cf, "fcmove": self.zf,
+                     "fcmovbe": self.cf or self.zf, "fcmovu": self.pf,
+                     "fcmovnb": not self.cf, "fcmovne": not self.zf,
+                     "fcmovnbe": not self.cf and not self.zf,
+                     "fcmovnu": not self.pf}[op]
+            if taken:
+                stack[-1] = stack[-1 - row.cc]
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
