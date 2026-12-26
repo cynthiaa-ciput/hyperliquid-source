@@ -364,6 +364,16 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x3A
+            and window[pos + 1] in (0x14, 0x20)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        value = immediate(1) & 0xFF
+        if two == 0x14:
+            return finish("pextrb", rm, ("x", reg), 4, target=value)
+        return finish("pinsrb", ("x", reg),
+                      ("r", rm[1]) if rm[0] == "x" else rm, 4,
+                      target=value)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1046,6 +1056,16 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "pextrb":
+            byte = self.xmm[row.b[1]] >> (8 * (row.target & 15)) & 0xFF
+            if row.a[0] == "x":
+                self.put(("r", row.a[1]), 4, byte)
+            else:
+                self.memory.write(self.address(row.a), 1, byte)
+        elif op == "pinsrb":
+            shift = 8 * (row.target & 15)
+            self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~(0xFF << shift)
+                                  | (self.get(row.b, 4) & 0xFF) << shift)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
