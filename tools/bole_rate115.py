@@ -337,6 +337,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xA6, 0xA7, 0xAE, 0xAF):
+        # CMPS/SCAS (Intel SDM Vol. 2): cmp-like flags; cc: 1=repe 2=repne.
+        return finish("cmps" if byte in (0xA6, 0xA7) else "scas",
+                      w=1 if byte in (0xA6, 0xAE) else width,
+                      cc=1 if rep else 2 if repne else 0)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +922,23 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("cmps", "scas"):
+            step = -width if getattr(self, "df", False) else width
+            while True:
+                if op == "cmps":
+                    left = self.memory.read(self.regs[6], width)
+                    right = self.memory.read(self.regs[7], width)
+                    self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
+                else:
+                    left = self.regs[0] & ((1 << (8 * width)) - 1)
+                    right = self.memory.read(self.regs[7], width)
+                self.add_sub(left, right, 0, width, True)
+                self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+                if not row.cc:
+                    break
+                self.regs[1] = (self.regs[1] - 1) & ((1 << 64) - 1)
+                if self.regs[1] == 0 or (row.cc == 1) != self.zf:
+                    break
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
