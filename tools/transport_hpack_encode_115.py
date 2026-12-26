@@ -380,6 +380,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xA2:
+        # CPUID (Intel SDM Vol. 2).
+        pos += 1
+        return finish("cpuid")
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1086,6 +1090,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "cpuid":
+            # No optional features are emulated: every leaf reports zero
+            # feature bits and leaf 0 reports no extended leaves, so
+            # feature probes take their conservative fallback paths.
+            self.regs[RAX] = 0
+            self.regs[RBX] = 0
+            self.regs[RCX] = 0
+            self.regs[RDX] = 0
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
