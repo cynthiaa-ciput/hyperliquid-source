@@ -383,6 +383,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xDB, 0xDF) and 0xE8 <= window[pos] <= 0xFF:
+        mod_rm = window[pos]; pos += 1
+        return finish({(0xDB, 0): "fucomi", (0xDB, 1): "fcomi",
+                       (0xDF, 0): "fucomip", (0xDF, 1): "fcomip"}[(byte, mod_rm >> 4 & 1)],
+                      w=8, cc=mod_rm & 7)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1055,6 +1060,21 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fcomi", "fucomi", "fcomip", "fucomip"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            left, other = stack[-1], stack[-1 - row.cc]
+            if left != left or other != other:
+                self.zf = self.pf = self.cf = True
+            elif left > other:
+                self.zf = self.pf = self.cf = False
+            elif left < other:
+                self.zf = self.pf = False; self.cf = True
+            else:
+                self.zf = True; self.pf = self.cf = False
+            if op.endswith("ip"):
+                stack.pop()
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
