@@ -336,6 +336,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x38 and window[pos + 1] in (0x2B,):
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish({0x2B: "packusdw"}[two], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +922,15 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "packusdw":
+            left, right = self.xmm[row.a[1]], self.vector(row.b)
+            lanes = []
+            for src in (left, right):
+                for s in range(0, 128, 32):
+                    v = (src >> s) & 0xFFFFFFFF
+                    v -= (1 << 32) if v & 0x80000000 else 0
+                    lanes.append(max(0, min(0xFFFF, v)))
+            self.xmm[row.a[1]] = sum(v << s for s, v in zip(range(0, 128, 16), lanes))
         elif op == "ret":
             return self.pop()
         elif op in ("paddw", "psubw", "psubd"):
