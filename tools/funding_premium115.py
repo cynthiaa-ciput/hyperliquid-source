@@ -339,6 +339,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xAA, 0xAB, 0xAC, 0xAD) and not rep and not repne:
+        return finish({0xAA: "stosb", 0xAB: "stos", 0xAC: "lodsb",
+                       0xAD: "lods"}[byte], w=1 if byte in (0xAA, 0xAC) else width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -935,6 +938,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("stosb", "stos", "lodsb", "lods"):
+            step = -width if getattr(self, "df", False) else width
+            if op.startswith("stos"):
+                self.memory.write(self.regs[7], width, self.regs[0])
+                self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+            else:
+                self.put(("r", 0), width, self.memory.read(self.regs[6], width))
+                self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
