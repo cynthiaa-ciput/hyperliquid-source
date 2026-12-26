@@ -377,6 +377,14 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] in (0xB2, 0xB4, 0xB5):
+        # LSS/LFS/LGS (Intel SDM Vol. 2).
+        two = window[pos]
+        pos += 1
+        reg, rm = modrm()
+        if rm[0] == "r":
+            raise EvidenceError("load far pointer register operand at %#x" % va)
+        return finish("loadfar", ("r", reg), rm, width, cc=two)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1075,6 +1083,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "loadfar":
+            value = self.memory.read(self.address(row.b), width + 2)
+            self.put(row.a, width, value & MASK[width])
+            selector = value >> (8 * width) & 0xFFFF
+            setattr(self, {0xB2: "ss", 0xB4: "fs", 0xB5: "gs"}[row.cc], selector)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
