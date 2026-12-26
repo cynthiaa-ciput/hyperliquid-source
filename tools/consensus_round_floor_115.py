@@ -366,6 +366,25 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC4 and not opsize and not rep and not repne:
+        vex1, vex2 = window[pos], window[pos + 1]
+        opcode = window[pos + 2]
+        if vex2 & 4 or (vex1 & 31) not in (2, 3) or opcode not in (0xF6, 0xF7, 0xF0):
+            raise EvidenceError("unsupported VEX bmi2 at %#x" % va)
+        pp = vex2 & 3
+        src1 = (~(vex2 >> 3)) & 15
+        wide_vex = bool(vex2 & 0x80)
+        pos += 3
+        reg, rm = modrm()
+        if opcode == 0xF0:
+            if (vex1 & 31) != 3 or pp != 3:
+                raise EvidenceError("unsupported rorx at %#x" % va)
+            value = immediate(1) & 0xFF
+            return finish("rorx", ("r", reg), rm, 8 if wide_vex else 4, target=value)
+        names = {(0xF6, 3): "mulx", (0xF7, 2): "sarx", (0xF7, 1): "shlx", (0xF7, 3): "shrx"}
+        if (opcode, pp) not in names:
+            raise EvidenceError("unsupported VEX bmi2 prefix at %#x" % va)
+        return finish(names[(opcode, pp)], ("r", reg), rm, 8 if wide_vex else 4, cc=src1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1033,6 +1052,28 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("mulx", "sarx", "shlx", "shrx", "rorx"):
+            bits = 8 * width
+            mask = MASK[width]
+            source = self.get(row.b, width)
+            if op == "mulx":
+                product = (self.regs[2] & mask) * source
+                self.put(row.a, width, product >> bits)
+                self.put(("r", row.cc), width, product & mask)
+            elif op == "rorx":
+                count = row.target & (bits - 1)
+                result = ((source >> count) | (source << (bits - count))) & mask if count else source
+                self.put(row.a, width, result)
+            else:
+                count = self.regs[row.cc] & (bits - 1)
+                if op == "shlx":
+                    result = (source << count) & mask
+                elif op == "shrx":
+                    result = source >> count
+                else:
+                    signed = source - (1 << bits) if source & SIGN[width] else source
+                    result = (signed >> count) & mask
+                self.put(row.a, width, result)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
