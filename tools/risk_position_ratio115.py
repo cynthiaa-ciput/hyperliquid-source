@@ -336,6 +336,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and (rep or repne) and window[pos] == 0xC2:
+        pos += 1
+        reg, rm = modrm(True)
+        return finish("cmpsd" if repne else "cmpss", ("x", reg), rm,
+                      8 if repne else 4, target=immediate(1) & 0xFF)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -906,6 +911,23 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("cmpss", "cmpsd"):
+            if op == "cmpsd":
+                left = struct.unpack("<d", struct.pack("<Q", self.xmm[row.a[1]] & 0xFFFFFFFFFFFFFFFF))[0]
+                bits = self.xmm[row.b[1]] & 0xFFFFFFFFFFFFFFFF if row.b[0] == "x" else self.memory.read(self.address(row.b), 8)
+                right = struct.unpack("<d", struct.pack("<Q", bits))[0]
+                mask = 0xFFFFFFFFFFFFFFFF
+            else:
+                left = struct.unpack("<f", struct.pack("<I", self.xmm[row.a[1]] & 0xFFFFFFFF))[0]
+                bits = self.xmm[row.b[1]] & 0xFFFFFFFF if row.b[0] == "x" else self.memory.read(self.address(row.b), 4)
+                right = struct.unpack("<f", struct.pack("<I", bits))[0]
+                mask = 0xFFFFFFFF
+            pred = row.target & 7
+            unordered = left != left or right != right
+            hit = (left == right, left < right, left <= right, unordered,
+                   left != right, not left < right, not left <= right,
+                   not unordered)[pred]
+            self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~mask) | (mask if hit else 0)
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
