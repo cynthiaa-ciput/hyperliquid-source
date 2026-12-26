@@ -373,6 +373,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xAA, 0xAB, 0xAC, 0xAD):
+        # STOS/LODS (Intel SDM Vol. 2): AL/eAX <-> [RDI]/[RSI].
+        return finish("stos" if byte in (0xAA, 0xAB) else "lods",
+                      w=1 if byte in (0xAA, 0xAC) else width,
+                      cc=1 if rep else 0)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1073,6 +1078,20 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("stos", "lods"):
+            step = -width if getattr(self, "df", False) else width
+            reg = 7 if op == "stos" else 6
+            count = self.regs[1] if row.cc and op == "stos" else 1
+            for _ in range(count):
+                if op == "stos":
+                    self.memory.write(self.regs[reg], width,
+                                      self.regs[0] & ((1 << (8 * width)) - 1))
+                else:
+                    self.put(("r", 0), width,
+                             self.memory.read(self.regs[reg], width))
+                self.regs[reg] = (self.regs[reg] + step) & ((1 << 64) - 1)
+            if row.cc and op == "stos":
+                self.regs[1] = 0
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
