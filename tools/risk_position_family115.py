@@ -337,6 +337,19 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x38
+            and window[pos + 1] == 0xCF):
+        pos += 2
+        reg, rm = modrm(True)
+        return finish("gf2p8mulb", ("x", reg), rm, 16)
+    if (byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x3A
+            and window[pos + 1] in (0xCE, 0xCF)):
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        value = immediate(1) & 0xFF
+        return finish("gf2p8affineinvqb" if two == 0xCE else "gf2p8affineqb",
+                      ("x", reg), rm, 16, target=value)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -914,6 +927,32 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("gf2p8mulb", "gf2p8affineqb", "gf2p8affineinvqb"):
+            def gf_mul(a, b):
+                result = 0
+                for _ in range(8):
+                    if b & 1:
+                        result ^= a
+                    a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+                    b >>= 1
+                return result
+            left, right = self.xmm[row.a[1]], self.vector(row.b)
+            out = []
+            for i in range(16):
+                a, b = (left >> (8 * i)) & 0xFF, (right >> (8 * i)) & 0xFF
+                if op == "gf2p8mulb":
+                    out.append(gf_mul(a, b))
+                else:
+                    if op == "gf2p8affineinvqb":
+                        a = 0 if a == 0 else next(j for j in range(1, 256) if gf_mul(a, j) == 1)
+                    matrix = (right >> (64 if i >= 8 else 0)) & MASK[8]
+                    result = row.target
+                    for bit in range(8):
+                        row_byte = (matrix >> (8 * bit)) & 0xFF
+                        if bin(row_byte & a).count("1") % 2:
+                            result ^= 1 << bit
+                    out.append(result)
+            self.xmm[row.a[1]] = sum(v << (8 * i) for i, v in enumerate(out))
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
