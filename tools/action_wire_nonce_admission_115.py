@@ -365,6 +365,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x3A
+            and 0x08 <= window[pos + 1] <= 0x0B):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        return finish(("roundps", "roundpd", "roundss",
+                       "roundsd")[two - 0x08], ("x", reg), rm, 16,
+                      target=immediate(1) & 0xFF)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1066,6 +1073,34 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("roundps", "roundpd", "roundss", "roundsd"):
+            import math as _math
+            import struct as _struct
+            lane = 8 if op.endswith("pd") or op.endswith("sd") else 4
+            fmt = "<d" if lane == 8 else "<f"
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b),
+                                            lane if op in ("roundss", "roundsd") else 16))
+            def rounded(bits):
+                value = _struct.unpack(fmt, bits.to_bytes(lane, "little"))[0]
+                if value != value or value in (_math.inf, -_math.inf):
+                    return bits
+                mode = row.target & 3
+                out = (round(value) if mode == 0 else _math.floor(value)
+                       if mode == 1 else _math.ceil(value)
+                       if mode == 2 else _math.trunc(value))
+                out = _math.copysign(float(out), value)
+                return int.from_bytes(_struct.pack(fmt, out), "little")
+            if op in ("roundss", "roundsd"):
+                mask = (1 << (8 * lane)) - 1
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~mask
+                                      | rounded(source & mask))
+            else:
+                result = 0
+                for i in range(16 // lane):
+                    result |= rounded(source >> (8 * lane * i)
+                                      & ((1 << (8 * lane)) - 1)) << (8 * lane * i)
+                self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
