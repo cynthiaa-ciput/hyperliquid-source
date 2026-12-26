@@ -383,6 +383,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xD0 and (opsize or repne) and not rep:
+        pos += 1
+        reg, rm = modrm(True)
+        return finish("addsubpd" if opsize else "addsubps",
+                      ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1084,6 +1089,23 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("addsubps", "addsubpd"):
+            import struct as _struct
+            lane = 8 if op == "addsubpd" else 4
+            fmt = "<d" if lane == 8 else "<f"
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 16))
+            dest = self.xmm[row.a[1]]
+            result = 0
+            for i in range(16 // lane):
+                a = _struct.unpack(fmt, (dest >> (8 * lane * i)
+                                    & ((1 << (8 * lane)) - 1)).to_bytes(lane, "little"))[0]
+                b = _struct.unpack(fmt, (source >> (8 * lane * i)
+                                    & ((1 << (8 * lane)) - 1)).to_bytes(lane, "little"))[0]
+                value = a - b if i % 2 == 0 else a + b
+                result |= int.from_bytes(_struct.pack(fmt, value),
+                                         "little") << (8 * lane * i)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
