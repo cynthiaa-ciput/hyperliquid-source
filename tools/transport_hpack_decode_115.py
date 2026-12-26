@@ -382,6 +382,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x38
+            and window[pos + 1] in (0xDB, 0xDC, 0xDD, 0xDE, 0xDF)):
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish({0xDB: "aesimc", 0xDC: "aesenc", 0xDD: "aesenclast",
+                       0xDE: "aesdec", 0xDF: "aesdeclast"}[two], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1095,6 +1102,51 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("aesenc", "aesenclast", "aesdec", "aesdeclast", "aesimc"):
+            def gf_mul(a, b):
+                result = 0
+                for _ in range(8):
+                    if b & 1:
+                        result ^= a
+                    a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+                    b >>= 1
+                return result
+            def gf_inv(a):
+                return 0 if a == 0 else next(i for i in range(1, 256) if gf_mul(a, i) == 1)
+            def sbox(a):
+                inv = gf_inv(a)
+                return inv ^ ((inv << 1 | inv >> 7) & 0xFF) ^ ((inv << 2 | inv >> 6) & 0xFF) ^ ((inv << 3 | inv >> 5) & 0xFF) ^ ((inv << 4 | inv >> 4) & 0xFF) ^ 0x63
+            def inv_sbox(a):
+                return gf_inv(((a << 1 | a >> 7) & 0xFF) ^ ((a << 3 | a >> 5) & 0xFF) ^ ((a << 6 | a >> 2) & 0xFF) ^ 0x05)
+            def mix(state, coeffs):
+                out = [0] * 16
+                for col in range(4):
+                    column = state[4 * col:4 * col + 4]
+                    for row_i in range(4):
+                        out[4 * col + row_i] = 0
+                        for k in range(4):
+                            out[4 * col + row_i] ^= gf_mul(coeffs[(row_i - k) % 4], column[k])
+                return out
+            state = list(self.xmm[row.a[1]].to_bytes(16, "little"))
+            key = self.vector(row.b)
+            if op == "aesimc":
+                state = list(key.to_bytes(16, "little"))
+                state = mix(state, (0x0E, 0x0B, 0x0D, 0x09))
+            elif op in ("aesenc", "aesenclast"):
+                state = [sbox(b) for b in state]
+                state = [state[4 * ((col + row_i) % 4) + row_i]
+                         for col in range(4) for row_i in range(4)]
+                if op == "aesenc":
+                    state = mix(state, (2, 3, 1, 1))
+                state = [b ^ k for b, k in zip(state, key.to_bytes(16, "little"))]
+            else:
+                state = [inv_sbox(b) for b in state]
+                state = [state[4 * ((col - row_i) % 4) + row_i]
+                         for col in range(4) for row_i in range(4)]
+                if op == "aesdec":
+                    state = mix(state, (0x0E, 0x0B, 0x0D, 0x09))
+                state = [b ^ k for b, k in zip(state, key.to_bytes(16, "little"))]
+            self.xmm[row.a[1]] = int.from_bytes(bytes(state), "little")
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
