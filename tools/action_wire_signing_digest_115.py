@@ -383,6 +383,17 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC5 and not opsize and not rep and not repne:
+        vex = window[pos]
+        if vex & 4 or (vex & 3) or window[pos + 1] not in (0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F):
+            raise EvidenceError("unsupported VEX arith at %#x" % va)
+        src1 = (~(vex >> 3)) & 15
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish({0x58: "vaddps", 0x59: "vmulps", 0x5C: "vsubps",
+                       0x5D: "vminps", 0x5E: "vdivps", 0x5F: "vmaxps"}[two],
+                      ("x", reg), rm, 16, cc=src1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1084,6 +1095,18 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("vaddps", "vmulps", "vsubps", "vminps", "vdivps", "vmaxps"):
+            left, right = self.xmm[row.cc], self.vector(row.b)
+            lanes = []
+            for shift in range(0, 128, 32):
+                a = struct.unpack("<f", struct.pack("<I", (left >> shift) & MASK[4]))[0]
+                b = struct.unpack("<f", struct.pack("<I", (right >> shift) & MASK[4]))[0]
+                result = {"vaddps": a + b, "vmulps": a * b, "vsubps": a - b,
+                          "vdivps": fdiv(a, b),
+                          "vminps": a if a < b else b,
+                          "vmaxps": a if a > b else b}[op]
+                lanes.append(struct.unpack("<I", struct.pack("<f", result))[0])
+            self.xmm[row.a[1]] = sum(v << s for v, s in zip(lanes, range(0, 128, 32)))
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
