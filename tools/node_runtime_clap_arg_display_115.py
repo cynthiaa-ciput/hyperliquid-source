@@ -379,6 +379,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and not opsize and not rep and not repne and window[pos] == 0x38
+            and window[pos + 1] in (0xCC, 0xCD)):
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish("sha256msg1" if two == 0xCC else "sha256msg2", ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1064,6 +1070,25 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("sha256msg1", "sha256msg2"):
+            def rotr(value, count):
+                return ((value >> count) | (value << (32 - count))) & MASK[4]
+            def sigma0(value):
+                return rotr(value, 7) ^ rotr(value, 18) ^ (value >> 3)
+            def sigma1(value):
+                return rotr(value, 17) ^ rotr(value, 19) ^ (value >> 10)
+            left = [(self.xmm[row.a[1]] >> (32 * i)) & MASK[4] for i in range(4)]
+            src = self.vector(row.b)
+            right = [(src >> (32 * i)) & MASK[4] for i in range(4)]
+            if op == "sha256msg1":
+                out = [(left[i] + sigma0(left[i + 1])) & MASK[4] for i in range(3)]
+                out.append((left[3] + sigma0(right[0])) & MASK[4])
+            else:
+                out = [(left[0] + sigma1(right[2])) & MASK[4],
+                       (left[1] + sigma1(right[3])) & MASK[4]]
+                out.append((left[2] + sigma1(out[0])) & MASK[4])
+                out.append((left[3] + sigma1(out[1])) & MASK[4])
+            self.xmm[row.a[1]] = sum(v << (32 * i) for i, v in enumerate(out))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
