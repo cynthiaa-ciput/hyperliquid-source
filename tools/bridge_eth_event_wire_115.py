@@ -356,6 +356,14 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and not rep and not repne and window[pos] in (0x2A, 0x2C, 0x2D):
+        two = window[pos]
+        pos += 1
+        reg, rm = modrm(True)
+        names = {(0x2A, False): "cvtpi2ps", (0x2C, False): "cvttps2pi",
+                 (0x2D, False): "cvtps2pi", (0x2A, True): "cvtpi2pd",
+                 (0x2C, True): "cvttpd2pi", (0x2D, True): "cvtpd2pi"}
+        return finish(names[(two, opsize)], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -970,6 +978,33 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("cvtpi2ps", "cvttps2pi", "cvtps2pi", "cvtpi2pd", "cvttpd2pi", "cvtpd2pi"):
+            src = self.vector(row.b)
+            if op in ("cvtpi2ps", "cvtpi2pd"):
+                vals = []
+                for s in (0, 32):
+                    lane = (src >> s) & MASK[4]
+                    vals.append(float(lane - (1 << 32) if lane & SIGN[4] else lane))
+                if op == "cvtpi2ps":
+                    bits = [struct.unpack("<I", struct.pack("<f", v))[0] for v in vals]
+                    self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~MASK[8]) | bits[0] | bits[1] << 32
+                else:
+                    self.xmm[row.a[1]] = to_bits(vals[0]) | to_bits(vals[1]) << 64
+            else:
+                if op.endswith("ps2pi"):
+                    vals = [struct.unpack("<f", struct.pack("<I", (src >> s) & MASK[4]))[0]
+                            for s in (0, 32)]
+                else:
+                    vals = [to_float(src), to_float(src >> 64)]
+                lanes = []
+                for value in vals:
+                    rounded = value if op.startswith("cvtt") else (
+                        math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5))
+                    if value != value or not -(1 << 31) <= rounded < (1 << 31):
+                        lanes.append(1 << 31)
+                    else:
+                        lanes.append(int(rounded) & MASK[4])
+                self.xmm[row.a[1]] = lanes[0] | lanes[1] << 32
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
