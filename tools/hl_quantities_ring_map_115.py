@@ -372,6 +372,21 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC5 and not opsize and not rep and not repne:
+        vex = window[pos]
+        if vex & 4 or window[pos + 1] not in (0x54, 0x55, 0x56, 0x57):
+            raise EvidenceError("unsupported VEX logic at %#x" % va)
+        pp = vex & 3
+        if pp > 1:
+            raise EvidenceError("unsupported VEX logic prefix at %#x" % va)
+        src1 = (~(vex >> 3)) & 15
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        names = {(0x54, 0): "vandps", (0x54, 1): "vandpd", (0x55, 0): "vandnps",
+                 (0x55, 1): "vandnpd", (0x56, 0): "vorps", (0x56, 1): "vorpd",
+                 (0x57, 0): "vxorps", (0x57, 1): "vxorpd"}
+        return finish(names[(two, pp)], ("x", reg), rm, 16, cc=src1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1056,6 +1071,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("vxorps", "vxorpd", "vandps", "vandpd", "vorps", "vorpd",
+                    "vandnps", "vandnpd"):
+            left, right = self.xmm[row.cc], self.vector(row.b)
+            full = (1 << 128) - 1
+            self.xmm[row.a[1]] = (left ^ right if op.startswith("vxor") else
+                                  left & right if op in ("vandps", "vandpd") else
+                                  left | right if op.startswith("vor") else
+                                  (~left & full) & right)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
