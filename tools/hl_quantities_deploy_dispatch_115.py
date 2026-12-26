@@ -383,6 +383,20 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x38 and window[pos + 1] == 0x2A:
+        # MOVNTDQA xmm, m128 (Intel SDM Vol. 2).
+        pos += 2
+        reg, rm = modrm(True)
+        if rm[0] == "x":
+            raise EvidenceError("movntdqa register operand at %#x" % va)
+        return finish("movntdqa", ("x", reg), rm, 16)
+    if byte == 0x0F and opsize and not rep and not repne and window[pos] == 0xE7:
+        # MOVNTDQ m128, xmm (Intel SDM Vol. 2).
+        pos += 1
+        reg, rm = modrm(True)
+        if rm[0] == "x":
+            raise EvidenceError("movntdq register operand at %#x" % va)
+        return finish("movntdq", rm, ("x", reg), 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1068,6 +1082,10 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "movntdqa":
+            self.xmm[row.a[1]] = self.vector(row.b)
+        elif op == "movntdq":
+            self.memory.write(self.address(row.a), 16, self.xmm[row.b[1]])
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
