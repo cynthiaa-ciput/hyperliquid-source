@@ -430,6 +430,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xD9 and window[pos] in (0xE0, 0xE1) + tuple(range(0xE8, 0xF0)):
+        mod_rm = window[pos]; pos += 1
+        return finish({0xE0: "fchs", 0xE1: "fabs", 0xE8: "fld1", 0xE9: "fldl2t",
+                       0xEA: "fldl2e", 0xEB: "fldpi", 0xEC: "fldlg2",
+                       0xED: "fldln2", 0xEE: "fldz"}[mod_rm], w=8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1118,6 +1123,21 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fchs", "fabs", "fld1", "fldl2t", "fldl2e", "fldpi",
+                    "fldlg2", "fldln2", "fldz"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            if op == "fchs":
+                stack[-1] = -stack[-1]
+            elif op == "fabs":
+                stack[-1] = abs(stack[-1])
+            else:
+                stack.append({"fld1": 1.0, "fldl2t": 3.321928094887362,
+                              "fldl2e": 1.4426950408889634,
+                              "fldpi": 3.141592653589793,
+                              "fldlg2": 0.3010299956639812,
+                              "fldln2": 0.6931471805599453, "fldz": 0.0}[op])
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
