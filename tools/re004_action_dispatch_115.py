@@ -386,6 +386,16 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xD9, 0xDD):
+        mod_rm = window[pos]
+        if mod_rm >= 0xC0 and byte == 0xD9 and (mod_rm & 0xF8) in (0xC0, 0xC8):
+            pos += 1
+            return finish("fldst" if mod_rm < 0xC8 else "fxch", w=8, cc=mod_rm & 7)
+        reg, rm = modrm()
+        if rm[0] == "r" or (reg & 7) not in (0, 2, 3):
+            raise EvidenceError("unsupported x87 load/store at %#x" % va)
+        return finish({0: "fld", 2: "fst", 3: "fstp"}[reg & 7], rm,
+                      w=4 if byte == 0xD9 else 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1059,6 +1069,25 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("fld", "fst", "fstp", "fldst", "fxch"):
+            stack = getattr(self, "x87", None)
+            if stack is None:
+                stack = self.x87 = []
+            if op == "fld":
+                bits = self.memory.read(self.address(row.a), width)
+                stack.append(struct.unpack("<f" if width == 4 else "<d",
+                             struct.pack("<I" if width == 4 else "<Q", bits))[0])
+            elif op == "fldst":
+                stack.append(stack[-1 - row.cc])
+            elif op == "fxch":
+                stack[-1], stack[-1 - row.cc] = stack[-1 - row.cc], stack[-1]
+            else:
+                value = stack[-1]
+                bits = struct.unpack("<I" if width == 4 else "<Q",
+                       struct.pack("<f" if width == 4 else "<d", value))[0]
+                self.memory.write(self.address(row.a), width, bits)
+                if op == "fstp":
+                    stack.pop()
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
