@@ -383,6 +383,10 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and opsize and window[pos] == 0xF6:
+        pos += 1
+        reg, rm = modrm(True)
+        return finish("psadbw", ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1084,6 +1088,17 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "psadbw":
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 16))
+            dest = self.xmm[row.a[1]]
+            result = 0
+            for half in range(2):
+                total = sum(abs((dest >> (8 * (8 * half + i)) & 0xFF)
+                                - (source >> (8 * (8 * half + i)) & 0xFF))
+                            for i in range(8))
+                result |= total << (64 * half)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
