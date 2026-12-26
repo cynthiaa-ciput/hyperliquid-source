@@ -367,6 +367,24 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC5 and not opsize and not rep and not repne:
+        vex = window[pos]
+        pp = vex & 3
+        if vex & 4 or window[pos + 1] not in (0x28, 0x29, 0x6F, 0x7F):
+            raise EvidenceError("unsupported VEX move at %#x" % va)
+        if window[pos + 1] in (0x6F, 0x7F) and pp not in (1, 2):
+            raise EvidenceError("unsupported VEX move prefix at %#x" % va)
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        names = {(0x28, 0): "vmovaps", (0x28, 1): "vmovapd", (0x29, 0): "vmovaps",
+                 (0x29, 1): "vmovapd", (0x6F, 1): "vmovdqa", (0x6F, 2): "vmovdqu",
+                 (0x7F, 1): "vmovdqa", (0x7F, 2): "vmovdqu"}
+        if (two, pp) not in names:
+            raise EvidenceError("unsupported VEX move at %#x" % va)
+        if two in (0x28, 0x6F):
+            return finish(names[(two, pp)], ("x", reg), rm, 16)
+        return finish(names[(two, pp)], rm, ("x", reg), 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1048,6 +1066,16 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("vmovaps", "vmovapd", "vmovdqa", "vmovdqu"):
+            if row.a[0] == "x":
+                self.xmm[row.a[1]] = self.vector(row.b)
+            elif row.a[0] == "m":
+                value = self.xmm[row.b[1]]
+                for offset in (0, 8):
+                    self.memory.write((self.address(row.a) + offset) & MASK[8], 8,
+                                      (value >> (8 * offset)) & MASK[8])
+            else:
+                self.xmm[row.a[1]] = self.xmm[row.b[1]]
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
