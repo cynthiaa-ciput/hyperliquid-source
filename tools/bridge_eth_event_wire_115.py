@@ -356,6 +356,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and not opsize and not repne and window[pos] in (0x52, 0x53):
+        two = window[pos]
+        pos += 1
+        reg, rm = modrm(True)
+        name = {(0x52, False): "rsqrtps", (0x53, False): "rcpps",
+                (0x52, True): "rsqrtss", (0x53, True): "rcpss"}[(two, rep)]
+        return finish(name, ("x", reg), rm, 4 if rep else 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -970,6 +977,27 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("rsqrtps", "rcpps", "rsqrtss", "rcpss"):
+            def lane(bits):
+                value = struct.unpack("<f", struct.pack("<I", bits & MASK[4]))[0]
+                if value != value:
+                    return bits | (1 << 22)
+                if op.startswith("rsqrt"):
+                    result = math.inf if value == 0 else 1.0 / math.sqrt(value) if value > 0 else math.nan
+                else:
+                    result = math.copysign(math.inf, value) if value == 0 else 1.0 / value
+                if result != result:
+                    return 0xFFC00000
+                try:
+                    return struct.unpack("<I", struct.pack("<f", result))[0]
+                except OverflowError:
+                    return 0xFF800000 if result < 0 else 0x7F800000
+            if op.endswith("ss"):
+                src = self.xmm[row.b[1]] & MASK[4] if row.b[0] == "x" else self.memory.read(self.address(row.b), 4)
+                self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~MASK[4]) | lane(src)
+            else:
+                src = self.vector(row.b)
+                self.xmm[row.a[1]] = sum(lane(src >> (32 * i)) << (32 * i) for i in range(4))
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
