@@ -337,6 +337,9 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xA0, 0xA1, 0xA2, 0xA3):
+        return finish("movmoffs", w=1 if byte in (0xA0, 0xA2) else width,
+                      cc=byte, target=immediate(8) & ((1 << 64) - 1))
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -914,6 +917,11 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "movmoffs":
+            if row.cc in (0xA0, 0xA1):
+                self.put(("r", 0), width, self.memory.read(row.target, width))
+            else:
+                self.memory.write(row.target, width, self.regs[0])
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
