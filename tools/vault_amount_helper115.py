@@ -334,6 +334,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and opsize and not rep and not repne and window[pos] == 0x38 and window[pos + 1] in (0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F):
+        two = window[pos + 1]
+        pos += 2
+        reg, rm = modrm(True)
+        return finish({0x38: "pminsb", 0x39: "pminsd", 0x3A: "pminuw", 0x3B: "pminud", 0x3C: "pmaxsb", 0x3D: "pmaxsd", 0x3E: "pmaxuw", 0x3F: "pmaxud"}[two], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -916,6 +921,20 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud"):
+            size = {"pminsb": 1, "pminsd": 4, "pminuw": 2, "pminud": 4, "pmaxsb": 1, "pmaxsd": 4, "pmaxuw": 2, "pmaxud": 4}[op]
+            left, right = self.xmm[row.a[1]], self.vector(row.b)
+            lanes = []
+            for shift in range(0, 128, 8 * size):
+                a = (left >> shift) & MASK[size]
+                b = (right >> shift) & MASK[size]
+                if op in ("pminsb", "pminsd", "pmaxsb", "pmaxsd"):
+                    sa = a - (1 << (8 * size)) if a & SIGN[size] else a
+                    sb = b - (1 << (8 * size)) if b & SIGN[size] else b
+                    lanes.append((min(sa, sb) if op.startswith("pmin") else max(sa, sb)) & MASK[size])
+                else:
+                    lanes.append(min(a, b) if op.startswith("pmin") else max(a, b))
+            self.xmm[row.a[1]] = sum(v << s for s, v in zip(range(0, 128, 8 * size), lanes))
         elif op == "ret":
             return self.pop()
         elif op == "movsx":
