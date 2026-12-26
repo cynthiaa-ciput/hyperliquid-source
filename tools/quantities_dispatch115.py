@@ -366,6 +366,18 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x3A
+            and window[pos + 1] in (0x16, 0x22)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        value = immediate(1) & 0xFF
+        if two == 0x16:
+            return finish("pextrq" if wide else "pextrd",
+                          ("r", rm[1]) if rm[0] == "x" else rm,
+                          ("x", reg), 8 if wide else 4, target=value)
+        return finish("pinsrq" if wide else "pinsrd", ("x", reg),
+                      ("r", rm[1]) if rm[0] == "x" else rm,
+                      8 if wide else 4, target=value)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1063,6 +1075,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("pextrd", "pextrq"):
+            lane = row.target & (1 if width == 8 else 3)
+            self.put(row.a, width, self.xmm[row.b[1]] >> (8 * width * lane))
+        elif op in ("pinsrd", "pinsrq"):
+            lane = row.target & (1 if width == 8 else 3)
+            mask = (1 << (8 * width)) - 1
+            self.xmm[row.a[1]] = (self.xmm[row.a[1]] & ~(mask << (8 * width * lane))
+                                  | (self.get(row.b, width) & mask) << (8 * width * lane))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
