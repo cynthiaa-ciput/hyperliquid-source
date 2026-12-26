@@ -372,6 +372,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and opsize and window[pos] == 0x38
+            and window[pos + 1] in (0x29, 0x37)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm(True)
+        return finish("pcmpeqq" if two == 0x29 else "pcmpgtq",
+                      ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1056,6 +1062,21 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("pcmpeqq", "pcmpgtq"):
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 16))
+            dest = self.xmm[row.a[1]]
+            result = 0
+            for i in range(2):
+                a = dest >> (64 * i) & ((1 << 64) - 1)
+                b = source >> (64 * i) & ((1 << 64) - 1)
+                if op == "pcmpeqq":
+                    hit = a == b
+                else:
+                    hit = (a - (a >> 63 << 64)) > (b - (b >> 63 << 64))
+                if hit:
+                    result |= ((1 << 64) - 1) << (64 * i)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
