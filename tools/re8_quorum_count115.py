@@ -347,6 +347,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xBA and ((window[pos + 1] >> 3) & 7) in (5, 6, 7):
+        # BTS/BTR/BTC r/m, imm8 (Intel SDM Vol. 2).
+        pos += 1
+        reg, rm = modrm()
+        value = immediate(1) & 0xFF
+        return finish({5: "btsimm", 6: "btrimm", 7: "btcimm"}[reg & 7], rm, ("i", value), width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1030,6 +1036,22 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("btsimm", "btrimm", "btcimm"):
+            # CF = old bit; set/clear/complement it. A memory base is
+            # displaced by imm8 // 8 bytes, bit imm8 % 8 within the byte.
+            if row.a[0] == "m":
+                addr = (self.address(row.a) + (row.b[1] >> 3)) & MASK[8]
+                byte = self.memory.read(addr, 1)
+                self.cf = bool(byte >> (row.b[1] & 7) & 1)
+                mask = 1 << (row.b[1] & 7)
+                byte = byte | mask if op == "btsimm" else byte & ~mask if op == "btrimm" else byte ^ mask
+                self.memory.write(addr, 1, byte)
+            else:
+                bit = row.b[1] & (8 * width - 1)
+                value = self.get(row.a, width)
+                self.cf = bool(value >> bit & 1)
+                value = value | (1 << bit) if op == "btsimm" else value & ~(1 << bit) if op == "btrimm" else value ^ (1 << bit)
+                self.put(row.a, width, value)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
