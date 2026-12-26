@@ -374,6 +374,11 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0x0D:
+        # PREFETCH (Intel SDM Vol. 2): cache hint, no architectural effect.
+        pos += 1
+        reg, rm = modrm()
+        return finish("prefetch", rm, w=1, cc=reg & 7)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1045,6 +1050,8 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "prefetch":
+            pass
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
