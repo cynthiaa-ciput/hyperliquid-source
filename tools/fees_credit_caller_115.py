@@ -372,6 +372,12 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xC7 and (window[pos + 1] >> 3 & 7) == 1:
+        pos += 1
+        reg, rm = modrm()
+        if rm[0] == "r":
+            raise EvidenceError("cmpxchg8b register operand at %#x" % va)
+        return finish("cmpxchg8b", rm, w=16 if wide else 8)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1049,6 +1055,28 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "cmpxchg8b":
+            addr = self.address(row.a)
+            current = self.memory.read(addr, width)
+            if width == 16:
+                wanted = self.regs[2] << 64 | self.regs[0]
+                if wanted == current:
+                    self.memory.write(addr, 16, self.regs[1] << 64 | self.regs[3])
+                    self.zf = True
+                else:
+                    self.regs[0] = current & ((1 << 64) - 1)
+                    self.regs[2] = current >> 64
+                    self.zf = False
+            else:
+                wanted = (self.regs[2] & 0xFFFFFFFF) << 32 | (self.regs[0] & 0xFFFFFFFF)
+                if wanted == current:
+                    self.memory.write(addr, 8, (self.regs[1] & 0xFFFFFFFF) << 32
+                                      | (self.regs[3] & 0xFFFFFFFF))
+                    self.zf = True
+                else:
+                    self.regs[0] = (self.regs[0] & ~0xFFFFFFFF) | (current & 0xFFFFFFFF)
+                    self.regs[2] = (self.regs[2] & ~0xFFFFFFFF) | (current >> 32)
+                    self.zf = False
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
