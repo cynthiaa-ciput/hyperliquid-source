@@ -361,6 +361,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and not opsize and not rep and not repne
+            and window[pos] in (0x58, 0x59, 0x5C, 0x5D, 0x5E, 0x5F)):
+        two = window[pos]; pos += 1
+        reg, rm = modrm(True)
+        return finish({0x58: "addps", 0x59: "mulps", 0x5C: "subps",
+                       0x5D: "minps", 0x5E: "divps",
+                       0x5F: "maxps"}[two], ("x", reg), rm, 16)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1045,6 +1052,32 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("addps", "mulps", "subps", "minps", "divps", "maxps"):
+            import struct as _struct
+            source = (self.xmm[row.b[1]] if row.b[0] == "x"
+                      else self.memory.read(self.address(row.b), 16))
+            dest = self.xmm[row.a[1]]
+            result = 0
+            for i in range(4):
+                a = _struct.unpack("<f", (dest >> (32 * i)
+                                    & 0xFFFFFFFF).to_bytes(4, "little"))[0]
+                b = _struct.unpack("<f", (source >> (32 * i)
+                                    & 0xFFFFFFFF).to_bytes(4, "little"))[0]
+                if op == "addps":
+                    value = a + b
+                elif op == "mulps":
+                    value = a * b
+                elif op == "subps":
+                    value = a - b
+                elif op == "divps":
+                    value = a / b if b else float("inf") if a else float("nan")
+                elif op == "minps":
+                    value = b if b < a else a
+                else:
+                    value = b if a < b else a
+                result |= int.from_bytes(_struct.pack("<f", value),
+                                         "little") << (32 * i)
+            self.xmm[row.a[1]] = result
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
