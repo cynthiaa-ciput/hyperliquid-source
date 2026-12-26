@@ -336,6 +336,13 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0xA4, 0xA5, 0xA6, 0xA7, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF) and (rep or repne):
+        return finish({0xA4: "repmovsb", 0xA5: "repmovs", 0xA6: "repcmpsb",
+                       0xA7: "repcmps", 0xAA: "repstosb", 0xAB: "repstos",
+                       0xAC: "replodsb", 0xAD: "replods", 0xAE: "repscasb",
+                       0xAF: "repscas"}[byte],
+                      w=1 if byte in (0xA4, 0xA6, 0xAA, 0xAC, 0xAE) else width,
+                      cc=1 if repne else 0)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -917,6 +924,36 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op.startswith("rep") and op[3:] in ("movsb", "movs", "cmpsb", "cmps",
+                "stosb", "stos", "lodsb", "lods", "scasb", "scas"):
+            step = -width if getattr(self, "df", False) else width
+            kind = op[3:]
+            while self.regs[1]:
+                self.regs[1] = (self.regs[1] - 1) & ((1 << 64) - 1)
+                if kind.startswith("movs"):
+                    self.memory.write(self.regs[7], width,
+                                      self.memory.read(self.regs[6], width))
+                    self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
+                    self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+                elif kind.startswith("stos"):
+                    self.memory.write(self.regs[7], width, self.regs[0])
+                    self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+                elif kind.startswith("lods"):
+                    self.put(("r", 0), width, self.memory.read(self.regs[6], width))
+                    self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
+                elif kind.startswith("cmps"):
+                    self.add_sub(self.memory.read(self.regs[6], width),
+                                 self.memory.read(self.regs[7], width), 0, width, True)
+                    self.regs[6] = (self.regs[6] + step) & ((1 << 64) - 1)
+                    self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+                    if self.zf == bool(row.cc):
+                        break
+                else:
+                    self.add_sub(self.regs[0] & ((1 << (8 * width)) - 1),
+                                 self.memory.read(self.regs[7], width), 0, width, True)
+                    self.regs[7] = (self.regs[7] + step) & ((1 << 64) - 1)
+                    if self.zf == bool(row.cc):
+                        break
         elif op == "ret":
             return self.pop()
         elif op in ("paddw", "psubw", "psubd"):
