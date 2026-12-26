@@ -379,6 +379,14 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0x0F and window[pos] == 0xBA:
+        pos += 1
+        reg, rm = modrm()
+        if reg & 7 < 4:
+            raise EvidenceError("reserved group 8 opcode at %#x" % va)
+        return finish({4: "btimm", 5: "btsimm", 6: "btrimm",
+                       7: "btcimm"}[reg & 7], rm,
+                      ("i", immediate(1) & 0xFF), width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1064,6 +1072,18 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("btimm", "btsimm", "btrimm", "btcimm"):
+            bit = row.b[1] & (8 * width - 1)
+            value = self.get(row.a, width)
+            self.cf = bool(value >> bit & 1)
+            if op == "btsimm":
+                value |= 1 << bit
+            elif op == "btrimm":
+                value &= ~(1 << bit)
+            elif op == "btcimm":
+                value ^= 1 << bit
+            if op != "btimm":
+                self.put(row.a, width, value)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
