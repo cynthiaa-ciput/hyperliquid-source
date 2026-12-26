@@ -377,6 +377,17 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte == 0xC4 and not opsize and not rep and not repne:
+        vex1, vex2 = window[pos], window[pos + 1]
+        if (vex1 & 31) != 2 or window[pos + 2] != 0xF5 or vex2 & 4:
+            raise EvidenceError("unsupported VEX bmi at %#x" % va)
+        pp = vex2 & 3
+        src1 = (~(vex2 >> 3)) & 15
+        wide_vex = bool(vex2 & 0x80)
+        pos += 3
+        reg, rm = modrm()
+        return finish({1: "andn", 0: "bzhi", 3: "pdep", 2: "pext"}[pp],
+                      ("r", reg), rm, 8 if wide_vex else 4, cc=src1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1075,6 +1086,36 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op in ("andn", "bzhi", "pdep", "pext"):
+            bits = 8 * width
+            mask = MASK[width]
+            source = self.get(row.b, width)
+            first = self.regs[row.cc] & mask
+            if op == "andn":
+                result = (~first & mask) & source
+            elif op == "bzhi":
+                count = first & 0xFF
+                result = source & ((1 << count) - 1) if count < bits else source
+                self.cf = count >= bits
+            elif op == "pdep":
+                result, bit = 0, 0
+                for i in range(bits):
+                    if first >> i & 1:
+                        if source >> bit & 1:
+                            result |= 1 << i
+                        bit += 1
+            else:
+                result, bit = 0, 0
+                for i in range(bits):
+                    if first >> i & 1:
+                        if source >> i & 1:
+                            result |= 1 << bit
+                        bit += 1
+            if op != "bzhi":
+                self.cf = False
+            self.of = self.sf = self.af = self.pf = False
+            self.zf = result == 0
+            self.put(row.a, width, result)
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
