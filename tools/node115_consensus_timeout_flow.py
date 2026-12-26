@@ -374,6 +374,8 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if byte in (0x9E, 0x9F):
+        return finish("sahf" if byte == 0x9E else "lahf", w=1)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1067,6 +1069,14 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "lahf":
+            self.regs[0] = (self.regs[0] & ~0xFF00) | ((int(self.sf) << 7 | int(self.zf) << 6
+                            | int(getattr(self, "af", False)) << 4 | int(self.pf) << 2
+                            | 2 | int(self.cf)) << 8)
+        elif op == "sahf":
+            ah = self.regs[0] >> 8 & 0xFF
+            self.sf, self.zf = bool(ah & 0x80), bool(ah & 0x40)
+            self.af, self.pf, self.cf = bool(ah & 0x10), bool(ah & 4), bool(ah & 1)
         elif op == "ret":
             return self.pop()
         elif op == "crc32":
