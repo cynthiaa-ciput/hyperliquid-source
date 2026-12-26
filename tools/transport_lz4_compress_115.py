@@ -381,6 +381,15 @@ def decode(read, va):
         return finish("ret")
     if byte == 0xCC:
         return finish("int3")
+    if (byte == 0x0F and not rep and not repne and window[pos] == 0x38
+            and window[pos + 1] in (0xF0, 0xF1)):
+        two = window[pos + 1]; pos += 2
+        reg, rm = modrm()
+        if rm[0] == "r":
+            raise EvidenceError("movbe register operand at %#x" % va)
+        if two == 0xF0:
+            return finish("movbe", ("r", reg), rm, width)
+        return finish("movbe", rm, ("r", reg), width)
     if byte in (0xC6, 0xC7):
         reg, rm = modrm()
         if reg & 7:
@@ -1087,6 +1096,10 @@ class Machine:
             self.stub(hook)
             if self.xmm_result is not None:
                 self.xmm[0] = self.xmm_result
+        elif op == "movbe":
+            value = self.get(row.b, width)
+            self.put(row.a, width,
+                     int.from_bytes(value.to_bytes(width, "little"), "big"))
         elif op == "ret":
             return self.pop()
         elif op == "movzx":
